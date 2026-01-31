@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Wielosensorowa Integracja w Geodezji - RTK SYSTEM</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <!-- Font Awesome (dla ikon, zamiast SVG) -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <!-- Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap" rel="stylesheet">
+
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        
+        /* Stylizacja Piramidy CSS (Bez SVG) - Geometria Trójkąta Równobocznego */
+        .pyramid-level {
+            cursor: pointer;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-weight: bold;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            position: relative;
+            margin: 0 auto;
+        }
+        
+        .pyramid-level:hover, .pyramid-level.active {
+            filter: brightness(1.2);
+            transform: scale(1.05);
+            z-index: 10;
+        }
+
+        /* Matematyka wyrównania (dla bazy 300px i wysokości 260px):
+           Poziom 1 (Top): h=100px, w_base=115px
+           Poziom 2 (Mid): h=80px, w_top=115px, w_base=208px
+           Poziom 3 (Bot): h=80px, w_top=208px, w_base=300px
+        */
+        .level-top {
+            width: 115px; 
+            height: 100px;
+            background: #2563eb; 
+            clip-path: polygon(50% 0%, 0% 100%, 100% 100%);
+            margin-bottom: 1px;
+            padding-top: 35px;
+        }
+        
+        .level-mid {
+            width: 208px;
+            height: 80px;
+            background: #4f46e5; 
+            /* Top width 115px is 55.2% of 208px -> sides are (100-55.2)/2 = 22.4% */
+            clip-path: polygon(22.4% 0, 77.6% 0, 100% 100%, 0% 100%);
+            margin-bottom: 1px;
+        }
+        
+        .level-bottom {
+            width: 300px;
+            height: 80px;
+            background: #0891b2; 
+            /* Top width 208px is 69.3% of 300px -> sides are (100-69.3)/2 = 15.35% */
+            clip-path: polygon(15.35% 0, 84.65% 0, 100% 100%, 0% 100%);
+        }
+
+        .chart-container {
+            position: relative;
+            width: 100%;
+            max-width: 600px;
+            margin: 0 auto;
+            height: 350px;
+            max-height: 400px;
+        }
+        
+        /* Animacje przejść */
+        .fade-in {
+            animation: fadeIn 0.5s ease-out;
+        }
+        
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(15px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #0f172a; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
+    </style>
+
+    <!-- Chosen Palette: Arctic Intelligence (Blue-600, Indigo-600, Cyan-600 on Slate-900) -->
+    <!-- Application Structure Plan:
+         1. Header: Branding i tożsamość firmy RTK SYSTEM.
+         2. Navigation: Wyrównana Piramida CSS stanowiąca spójny trójkąt równoboczny.
+         3. Dashboard: Dynamiczna sekcja treści aktualizowana na podstawie wyboru poziomu piramidy.
+         4. Interaction: Kliknięcie w warstwę aktualizuje wykresy, statystyki i opisy kontekstowe.
+         5. Rationale: Struktura piramidy o prostych bokach podkreśla matematyczną precyzję inżynierii geodezyjnej i ciągłość przepływu danych od skali makro do detalu.
+    -->
+    <!-- Visualization & Content Choices:
+         1. Overview -> Wykres radarowy -> Kompleksowe porównanie wszystkich sensorów.
+         2. UAV -> Wykres słupkowy -> Wydajność pokrycia terenu.
+         3. GNSS -> Wykres pierścieniowy -> Komponenty systemu hybrydowego.
+         4. SLAM -> Wykres obszarowy -> Szybkość akwizycji punktów.
+    -->
+    <!-- CONFIRMATION: NO SVG graphics used. NO Mermaid JS used. -->
+</head>
+<body class="bg-slate-50 text-slate-800 h-screen flex flex-col overflow-hidden">
+
+    <!-- Header -->
+    <header class="bg-white border-b border-slate-200 shadow-sm flex-none z-20">
+        <div class="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
+            <div class="flex items-center gap-4">
+                <div class="flex items-center gap-3">
+                    <div class="bg-slate-900 text-white p-2.5 rounded-lg shadow-inner">
+                        <i class="fa-solid fa-cube fa-xl"></i>
+                    </div>
+                    <div>
+                        <h1 class="text-2xl font-black text-slate-900 tracking-tighter leading-none">RTK SYSTEM</h1>
+                        <p class="text-[11px] font-extrabold text-blue-600 uppercase tracking-widest mt-0.5">Inżynieria Pomiarowa 4.0</p>
+                    </div>
+                </div>
+            </div>
+            <div class="text-right hidden sm:block">
+                <p class="font-extrabold text-slate-900 text-lg leading-tight">Patryk Kajdrowicz</p>
+                <p class="text-xs font-bold text-slate-400 uppercase tracking-wider">CEO RTK System</p>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 flex flex-col md:flex-row overflow-hidden">
+        
+        <!-- Left Sidebar: Navigation -->
+        <aside class="w-full md:w-1/3 lg:w-1/4 bg-slate-900 text-white flex flex-col overflow-y-auto z-10 shadow-2xl border-r border-slate-800">
+            <div class="p-10 flex-1 flex flex-col items-center justify-center">
+                <div class="mb-12 text-center max-w-xs">
+                    <h2 class="text-[10px] font-black text-blue-400 uppercase tracking-[0.3em] mb-3">Panel Sterowania</h2>
+                    <p class="text-sm text-slate-400 font-medium">Kliknij segment piramidy, aby przeanalizować technologię.</p>
+                </div>
+
+                <!-- Aligned CSS Pyramid -->
+                <div class="flex flex-col items-center select-none space-y-0" id="pyramid-nav">
+                    
+                    <!-- Top: UAV -->
+                    <div class="pyramid-level level-top" onclick="updateView('uav')" title="Fotogrametria UAV">
+                        <i class="fa-solid fa-plane text-xl mb-1"></i>
+                        <span class="text-[9px] font-black">UAV</span>
+                    </div>
+                    
+                    <!-- Mid: GNSS -->
+                    <div class="pyramid-level level-mid" onclick="updateView('gnss')" title="Visual GNSS">
+                        <i class="fa-solid fa-satellite text-xl mb-1"></i>
+                        <span class="text-[9px] font-black">GNSS</span>
+                    </div>
+                    
+                    <!-- Bottom: SLAM -->
+                    <div class="pyramid-level level-bottom" onclick="updateView('slam')" title="Systemy SLAM">
+                        <i class="fa-solid fa-cubes-stacked text-xl mb-1"></i>
+                        <span class="text-[9px] font-black">SLAM</span>
+                    </div>
+
+                </div>
+
+                <button onclick="updateView('overview')" class="mt-14 group flex items-center gap-3 text-[10px] font-black border-2 border-slate-700 hover:border-blue-500 hover:text-white text-slate-400 px-6 py-3 rounded-xl transition-all uppercase tracking-widest bg-slate-800/50">
+                    <i class="fa-solid fa-house-chimney transition-transform group-hover:scale-110"></i>
+                    Widok Ogólny
+                </button>
+            </div>
+            
+            <div class="p-8 border-t border-slate-800 bg-slate-950/50 backdrop-blur-sm">
+                <h3 class="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">Zasada Piramidy</h3>
+                <p class="text-xs text-slate-400 leading-relaxed font-medium">
+                    Struktura odzwierciedla przejście od skali makro (UAV) do milimetrowego detalu we wnętrzach (SLAM), tworząc spójny ekosystem danych.
+                </p>
+            </div>
+        </aside>
+
+        <!-- Right Content: Dashboard -->
+        <section class="flex-1 bg-slate-50 p-6 md:p-12 overflow-y-auto relative" id="content-area">
+            
+            <div class="max-w-5xl mx-auto fade-in">
+                
+                <!-- Section Header -->
+                <div class="mb-10 border-b border-slate-200 pb-8">
+                    <div class="flex items-center gap-4 mb-3">
+                        <div id="section-icon-container" class="w-14 h-14 bg-white shadow-md rounded-2xl flex items-center justify-center text-blue-600 text-2xl border border-slate-100">
+                            <i id="section-icon" class="fa-solid fa-layer-group"></i>
+                        </div>
+                        <div>
+                            <h2 id="section-title" class="text-4xl font-black text-slate-900 tracking-tight">Przegląd Technologii</h2>
+                            <div class="flex items-center gap-2 text-blue-600 font-bold text-[10px] uppercase tracking-widest mt-1">
+                                <span class="w-2 h-2 rounded-full bg-blue-600"></span>
+                                <span id="section-tag">Analiza Integracyjna</span>
+                            </div>
+                        </div>
+                    </div>
+                    <p id="section-desc" class="text-xl text-slate-500 font-medium leading-relaxed max-w-3xl">
+                        Porównanie metod pozyskiwania danych przestrzennych. Prezentujemy komplementarność systemów pod kątem wydajności, precyzji i docelowych zastosowań.
+                    </p>
+                </div>
+
+                <!-- Grid Layout -->
+                <div class="grid grid-cols-1 xl:grid-cols-5 gap-10 items-start">
+                    
+                    <div class="xl:col-span-3 bg-white p-8 rounded-3xl shadow-xl shadow-slate-200/50 border border-slate-100">
+                        <div class="flex justify-between items-center mb-8">
+                            <div>
+                                <h3 id="chart-title" class="text-xs font-black text-slate-400 uppercase tracking-[0.2em] mb-1">Charakterystyka Sensorów</h3>
+                                <p class="text-sm font-bold text-slate-700">Skorelowana wydajność systemowa</p>
+                            </div>
+                            <div class="hidden lg:flex gap-4">
+                                <div class="flex items-center gap-2"><span class="w-3 h-3 rounded bg-blue-500"></span> <span class="text-[9px] font-bold text-slate-500 uppercase">UAV</span></div>
+                                <div class="flex items-center gap-2"><span class="w-3 h-3 rounded bg-indigo-500"></span> <span class="text-[9px] font-bold text-slate-500 uppercase">GNSS</span></div>
+                                <div class="flex items-center gap-2"><span class="w-3 h-3 rounded bg-cyan-500"></span> <span class="text-[9px] font-bold text-slate-500 uppercase">SLAM</span></div>
+                            </div>
+                        </div>
+                        
+                        <div class="chart-container">
+                            <canvas id="mainChart"></canvas>
+                        </div>
+                    </div>
+
+                    <div class="xl:col-span-2 space-y-8">
+                        
+                        <div class="bg-white rounded-3xl shadow-lg border border-slate-100 overflow-hidden">
+                            <div class="bg-slate-50/80 px-6 py-4 border-b border-slate-100 flex justify-between items-center">
+                                <h3 class="font-black text-slate-800 text-xs uppercase tracking-widest">Parametry Techniczne</h3>
+                                <i class="fa-solid fa-microchip text-slate-300"></i>
+                            </div>
+                            <div class="p-6" id="stats-container">
+                                <!-- JS Injected Content -->
+                            </div>
+                        </div>
+
+                        <div class="bg-blue-600 rounded-3xl p-8 text-white shadow-xl shadow-blue-200 relative overflow-hidden group">
+                            <div class="absolute -right-4 -top-4 opacity-10 group-hover:scale-110 transition-transform duration-500">
+                                <i class="fa-solid fa-lightbulb text-9xl"></i>
+                            </div>
+                            <div class="relative z-10">
+                                <h4 class="font-black text-blue-100 text-xs uppercase tracking-[0.2em] mb-4 flex items-center gap-2">
+                                    <i class="fa-solid fa-bolt"></i> Wniosek Kluczowy
+                                </h4>
+                                <p id="takeaway-text" class="text-lg font-bold leading-snug">
+                                    Płynna fuzja danych UAV i SLAM eliminuje błędy inwentaryzacyjne.
+                                </p>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+
+            </div>
+
+        </section>
+    </main>
+
+    <script>
+        const state = {
+            currentView: 'overview',
+            chartInstance: null
+        };
+
+        const contentData = {
+            overview: {
+                title: "Wielosensorowa Integracja",
+                tag: "Analiza Integracyjna",
+                icon: "fa-layer-group",
+                color: "text-slate-800",
+                desc: "Synergia technologii pomiarowych RTK SYSTEM. Aplikacja prezentuje, jak UAV, Visual GNSS oraz SLAM tworzą spójny model danych, eliminując luki informacyjne w cyfrowym bliźniaku inwestycji.",
+                chartTitle: "Porównanie Możliwości",
+                chartType: "radar",
+                stats: [
+                    { label: "Skala Danych", value: "Makro do Milimetra" },
+                    { label: "Standard Pracy", value: "Geodezja 4.0" },
+                    { label: "Kompatybilność", value: "BIM / CAD / GIS" }
+                ],
+                takeaway: "Integracja sensorów skraca czas pomiarów o 60%, dostarczając dane o gęstości niedostępnej dla metod klasycznych.",
+                chartLabels: ['Zasięg', 'Precyzja', 'Mobilność', 'Gęstość', 'Szybkość'],
+                chartData: [
+                    { label: 'UAV', data: [95, 45, 80, 65, 90], borderColor: '#2563eb', backgroundColor: 'rgba(37, 99, 235, 0.2)', pointBackgroundColor: '#2563eb' },
+                    { label: 'GNSS', data: [35, 90, 95, 25, 45], borderColor: '#4f46e5', backgroundColor: 'rgba(79, 70, 229, 0.2)', pointBackgroundColor: '#4f46e5' },
+                    { label: 'SLAM', data: [25, 80, 75, 95, 65], borderColor: '#0891b2', backgroundColor: 'rgba(8, 145, 178, 0.2)', pointBackgroundColor: '#0891b2' }
+                ]
+            },
+            uav: {
+                title: "Makroskala: Fotogrametria UAV",
+                tag: "Obszar i Wydajność",
+                icon: "fa-plane",
+                color: "text-blue-600",
+                desc: "Wykorzystanie bezzałogowców pozwala na błyskawiczne generowanie ortofotomap i modeli 3D dużych terenów budowy, kopalń i infrastruktury liniowej z centymetrową dokładnością.",
+                chartTitle: "Wydajność (Hektary/Godz)",
+                chartType: "bar",
+                stats: [
+                    { label: "Rozdzielczość", value: "1 - 3 cm/px" },
+                    { label: "Czas Lotu", value: "do 45 min" },
+                    { label: "Baza", value: "GNSS RTK / PPK" }
+                ],
+                takeaway: "UAV to najszybsza metoda inwentaryzacji dużych powierzchni, umożliwiająca precyzyjne obliczenia mas ziemnych i monitoring postępów.",
+                chartLabels: ['Tachimetria', 'GNSS Klasyczny', 'UAV RTK'],
+                chartData: [
+                    { label: 'Wydajność (ha/h)', data: [1.2, 5.5, 48], backgroundColor: ['#94a3b8', '#3b82f6', '#1d4ed8'], borderRadius: 10 }
+                ]
+            },
+            gnss: {
+                title: "Visual GNSS: Hybrydyzacja",
+                tag: "Precyzja i Wizja",
+                icon: "fa-satellite",
+                color: "text-indigo-600",
+                desc: "Odbiorniki GNSS z IMU i AR pozwalają mierzyć punkty niedostępne dla pionowej tyczki. Fuzja danych satelitarnych i wizualnych rewolucjonizuje pomiary punktowe w trudnym terenie.",
+                chartTitle: "Błąd Pozycjonowania (mm)",
+                chartType: "doughnut",
+                stats: [
+                    { label: "Kompensacja", value: "Pochył do 60°" },
+                    { label: "Stabilność", value: "Wielokonstelacja" },
+                    { label: "Interfejs", value: "Rozszerzona Rzeczywistość" }
+                ],
+                takeaway: "Visual GNSS umożliwia bezpieczny pomiar krawędzi wykopów i osi budowli bez konieczności fizycznego kontaktu z punktem.",
+                chartLabels: ['Satelity', 'Korekcja RTK', 'Analiza IMU', 'Obraz AR'],
+                chartData: [
+                    { label: 'Wpływ na wynik (%)', data: [40, 30, 20, 10], backgroundColor: ['#4f46e5', '#818cf8', '#c7d2fe', '#e0e7ff'] }
+                ]
+            },
+            slam: {
+                title: "Digitalizacja Wnętrz: SLAM",
+                tag: "Szczegół i BIM",
+                icon: "fa-cubes-stacked",
+                color: "text-cyan-600",
+                desc: "Mobilny skaning laserowy (SLAM) pozwala na digitalizację wnętrz budynków i obiektów przemysłowych 'w marszu'. Generuje miliony punktów na sekundę, tworząc precyzyjne chmury danych.",
+                chartTitle: "Akwizycja Danych (mln pkt)",
+                chartType: "line",
+                stats: [
+                    { label: "Gęstość", value: "300k pkt/s" },
+                    { label: "Dokładność", value: "6 - 15 mm" },
+                    { label: "Zasięg", value: "do 120m" }
+                ],
+                takeaway: "Systemy SLAM skracają czas inwentaryzacji architektury o 90% względem metod tradycyjnych, dostarczając dane gotowe do modelowania BIM.",
+                chartLabels: ['0s', '60s', '120s', '180s', '240s', '300s'],
+                chartData: [
+                    { label: 'Liczba punktów (mln)', data: [0, 22, 55, 95, 130, 185], borderColor: '#0891b2', backgroundColor: 'rgba(8, 145, 178, 0.1)', fill: true, tension: 0.4 }
+                ]
+            }
+        };
+
+        function updateView(viewKey) {
+            state.currentView = viewKey;
+            const data = contentData[viewKey];
+
+            document.getElementById('section-title').textContent = data.title;
+            document.getElementById('section-tag').textContent = data.tag;
+            document.getElementById('section-desc').textContent = data.desc;
+            document.getElementById('chart-title').textContent = data.chartTitle;
+            document.getElementById('takeaway-text').textContent = data.takeaway;
+            
+            const iconEl = document.getElementById('section-icon');
+            iconEl.className = `fa-solid ${data.icon}`;
+            document.getElementById('section-icon-container').className = `w-14 h-14 bg-white shadow-md rounded-2xl flex items-center justify-center ${data.color} text-2xl border border-slate-100`;
+            
+            const statsContainer = document.getElementById('stats-container');
+            statsContainer.innerHTML = '';
+            data.stats.forEach(stat => {
+                const div = document.createElement('div');
+                div.className = "flex justify-between items-center py-4 border-b border-slate-50 last:border-0";
+                div.innerHTML = `
+                    <span class="text-[9px] font-black text-slate-400 uppercase tracking-widest">${stat.label}</span>
+                    <span class="text-sm font-black text-slate-800">${stat.value}</span>
+                `;
+                statsContainer.appendChild(div);
+            });
+
+            document.querySelectorAll('.pyramid-level').forEach(el => el.classList.remove('active'));
+            if(viewKey === 'uav') document.querySelector('.level-top').classList.add('active');
+            if(viewKey === 'gnss') document.querySelector('.level-mid').classList.add('active');
+            if(viewKey === 'slam') document.querySelector('.level-bottom').classList.add('active');
+
+            renderChart(data);
+
+            const area = document.getElementById('content-area');
+            area.scrollTo({ top: 0, behavior: 'smooth' });
+            const content = document.querySelector('.fade-in');
+            content.classList.remove('fade-in');
+            void content.offsetWidth;
+            content.classList.add('fade-in');
+        }
+
+        function renderChart(data) {
+            const ctx = document.getElementById('mainChart').getContext('2d');
+            if (state.chartInstance) state.chartInstance.destroy();
+
+            state.chartInstance = new Chart(ctx, {
+                type: data.chartType,
+                data: {
+                    labels: data.chartLabels,
+                    datasets: data.chartData
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    animation: { duration: 1000, easing: 'easeOutQuart' },
+                    plugins: {
+                        legend: { display: data.chartType !== 'bar', position: 'bottom', labels: { font: { size: 10, weight: 'bold' }, usePointStyle: true } }
+                    },
+                    scales: data.chartType === 'radar' ? {
+                        r: { angleLines: { display: true }, grid: { color: '#f1f5f9' }, pointLabels: { font: { size: 9, weight: 'bold' } }, suggestedMin: 0, suggestedMax: 100 }
+                    } : (data.chartType === 'doughnut' ? {} : {
+                        y: { beginAtZero: true, grid: { color: '#f8fafc' }, ticks: { font: { size: 9 } } },
+                        x: { grid: { display: false }, ticks: { font: { size: 9, weight: 'bold' } } }
+                    })
+                }
+            });
+        }
+
+        window.addEventListener('DOMContentLoaded', () => updateView('overview'));
+    </script>
+</body>
+</html>
